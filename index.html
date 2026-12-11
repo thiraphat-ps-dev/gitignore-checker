@@ -1,0 +1,972 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>Gitignore Checker: is this path ignored, by which line, and why</title>
+<meta name="description" content="Paste a .gitignore and a list of paths. See which paths are ignored, the line that decided each one, why a negation did not work, and problems in the file. Runs entirely in your browser.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23257de0'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f6f6f4;
+    --surface-1: #ffffff;
+    --surface-2: #f1f1ee;
+    --border: #e3e3e0;
+    --text-primary: #191919;
+    --text-secondary: #666666;
+    --accent: #257de0;
+    --got: #b3261e;
+    --got-bg: #fdecea;
+    --want: #0b6b2a;
+    --want-bg: #e7f5ea;
+    --warn: #8a5a00;
+    --warn-bg: #fff4d6;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --page: #111111;
+      --surface-1: #191919;
+      --surface-2: #222222;
+      --border: #2e2e2e;
+      --text-primary: #f2f2f2;
+      --text-secondary: #a3a3a3;
+      --accent: #5aa2f0;
+      --got: #ff8a80;
+      --got-bg: #3a1a18;
+      --want: #7ddc95;
+      --want-bg: #15301c;
+      --warn: #ffcc4d;
+      --warn-bg: #3a2f10;
+    }
+  }
+  * { box-sizing: border-box; min-width: 0; }
+  body { margin: 0; background: var(--page); color: var(--text-primary); font: 15px/1.5 var(--sans); }
+  main { max-width: 960px; margin: 0 auto; padding: 40px 20px 80px; }
+  h1 { font-size: 30px; margin: 0 0 6px; letter-spacing: -.01em; }
+  h2 { font-size: 17px; margin: 0; letter-spacing: -.01em; overflow-wrap: anywhere; }
+  .lede { color: var(--text-secondary); margin: 0 0 24px; max-width: 64ch; }
+  .label { display: block; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-secondary); margin: 0 0 4px; }
+  .inputs { display: grid; grid-template-columns: 1fr; gap: 14px; }
+  @media (min-width: 760px) { .inputs { grid-template-columns: 1fr 1fr; } }
+  textarea {
+    width: 100%; min-height: 230px; resize: vertical; padding: 12px;
+    font: 13px/1.5 var(--mono); color: var(--text-primary);
+    background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px;
+    white-space: pre; overflow: auto;
+  }
+  input[type="text"] {
+    width: 100%; padding: 7px 10px; font: 13px/1.5 var(--mono); color: var(--text-primary);
+    background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px;
+  }
+  textarea:focus-visible, input:focus-visible, button:focus-visible, summary:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .bar { margin: 10px 0 6px; justify-content: space-between; }
+  .opts { display: grid; grid-template-columns: 1fr; gap: 10px 14px; margin: 12px 0 10px; align-items: end; }
+  @media (min-width: 760px) { .opts { grid-template-columns: 1fr 1fr; } }
+  .tick { display: flex; gap: 8px; align-items: flex-start; font-size: 13.5px; padding-bottom: 6px; }
+  .tick input { margin: 3px 0 0; flex: none; width: 16px; height: 16px; accent-color: var(--accent); }
+  button {
+    font: inherit; color: var(--text-primary); background: var(--surface-1);
+    border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; cursor: pointer;
+  }
+  button:hover { background: var(--surface-2); }
+  #status { color: var(--text-secondary); font-size: 13px; }
+  .note { color: var(--text-secondary); font-size: 13px; margin: 0 0 28px; }
+  code { font: 13px/1.45 var(--mono); background: var(--surface-2); border-radius: 5px; padding: 1px 5px; overflow-wrap: anywhere; white-space: pre-wrap; }
+
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; margin-top: 16px; }
+  .head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+  .badge { font: 600 11px var(--mono); letter-spacing: .04em; padding: 3px 8px; border-radius: 999px; white-space: nowrap; }
+  .badge.b-ignored { background: var(--got-bg); color: var(--got); }
+  .badge.b-kept { background: var(--want-bg); color: var(--want); }
+  .badge.b-check { background: var(--warn-bg); color: var(--warn); }
+  .badge.b-info { background: var(--surface-2); color: var(--text-secondary); }
+  .sub { color: var(--text-secondary); font-size: 13.5px; margin: 6px 0 0; max-width: 78ch; }
+  .sub b { color: var(--text-primary); font-weight: 600; }
+  .why { color: var(--text-primary); font-size: 14px; margin: 6px 0 0; max-width: 78ch; }
+
+  ul.list { margin: 0; padding: 0; list-style: none; }
+  ul.list > li { padding: 12px 0; border-top: 1px solid var(--border); }
+  ul.list > li:first-child { border-top: 0; padding-top: 2px; }
+  .fhead { display: flex; gap: 6px 10px; align-items: baseline; flex-wrap: wrap; }
+  .path { font: 600 13.5px/1.45 var(--mono); overflow-wrap: anywhere; white-space: pre-wrap; }
+  .file.is-ignored { border-left: 3px solid var(--got); padding-left: 12px; }
+  .file.is-kept { border-left: 3px dotted var(--want); padding-left: 12px; }
+  .file.is-outside { border-left: 3px solid var(--border); padding-left: 12px; }
+  .blocked { border: 1px solid var(--border); border-left: 3px solid var(--warn); border-radius: 8px; padding: 8px 12px; margin: 10px 0 0; }
+  .blocked .sub:first-child { margin-top: 0; }
+  .lost { margin: 6px 0 0; padding: 0 0 0 2px; list-style: none; font-size: 13.5px; color: var(--text-secondary); }
+  .lost li { margin-top: 4px; }
+  .src { display: block; font: 12.5px/1.45 var(--mono); background: var(--surface-2); border-radius: 8px; padding: 6px 10px; margin: 6px 0 0; overflow-x: auto; white-space: pre; }
+  .limits ul { margin: 8px 0 0; padding-left: 18px; color: var(--text-secondary); font-size: 13.5px; max-width: 78ch; }
+  .limits li { margin-top: 4px; }
+
+  details { margin-top: 8px; }
+  summary { cursor: pointer; font-size: 13px; color: var(--text-secondary); }
+  .empty { color: var(--text-secondary); text-align: center; padding: 28px 0; }
+  footer { margin-top: 40px; color: var(--text-secondary); font-size: 13px; }
+  footer a { color: inherit; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Gitignore Checker</h1>
+  <p class="lede">Paste a <code>.gitignore</code> and a list of paths. For each path it shows whether git ignores it, which line decided that, why, and which other lines matched and lost.</p>
+
+  <div class="inputs">
+    <div>
+      <label for="ignore" class="label">.gitignore file</label>
+      <textarea id="ignore" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="node_modules/&#10;build/&#10;!build/keep.txt&#10;*.log&#10;…"></textarea>
+    </div>
+    <div>
+      <label for="paths" class="label">Paths, one per line</label>
+      <textarea id="paths" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="build/keep.txt&#10;src/app.ts&#10;logs/&#10;…&#10;&#10;or the output of&#10;git status --short"></textarea>
+    </div>
+  </div>
+  <div class="opts">
+    <div>
+      <label for="base" class="label">This .gitignore is in the directory</label>
+      <input id="base" type="text" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="repository root">
+    </div>
+    <label class="tick" for="icase"><input id="icase" type="checkbox"><span>Ignore upper and lower case, as git does when <code>core.ignorecase</code> is true (the usual setting on macOS and Windows)</span></label>
+  </div>
+  <div class="row bar">
+    <div class="row">
+      <button id="sample" type="button">Load sample</button>
+      <button id="clear" type="button">Clear</button>
+    </div>
+    <div id="status" role="status" aria-live="polite"></div>
+  </div>
+  <p class="note">The path box also takes the output of <code>git status --short</code>, <code>git diff --name-only</code>, <code>git diff --name-status</code>, <code>git ls-files</code> and <code>find .</code>; status letters, rename arrows and a leading <code>./</code> are removed. End a path with <code>/</code> to say it is a directory. Leave the directory field empty when the file is at the repository root. Nothing leaves this tab: the page's Content-Security-Policy blocks every network request.</p>
+
+  <section id="out" aria-label="Results"></section>
+
+  <aside class="card limits" aria-label="What this tool cannot know">
+    <div class="head"><h2>What this tool cannot know</h2></div>
+    <ul>
+      <li><b>Files git already tracks.</b> A tracked file stays tracked whatever <code>.gitignore</code> says. If a path is shown as ignored and git still lists it, stop tracking it with <code>git rm --cached &lt;path&gt;</code> (add <code>-r</code> for a directory) and commit.</li>
+      <li><b>Other ignore files.</b> Only the one file you paste is read. A <code>.gitignore</code> in another directory, <code>.git/info/exclude</code> and the global excludes file (<code>core.excludesFile</code>) can ignore or re-include the same paths.</li>
+      <li><b>What is a directory.</b> A path counts as a directory when it ends with <code>/</code> or when another pasted path is inside it. Everything else is read as a file.</li>
+    </ul>
+    <p class="sub">To ask git itself about one path: <code>git check-ignore -v &lt;path&gt;</code>.</p>
+  </aside>
+
+  <footer>Gitignore Checker reads the two texts you paste and nothing else. It cannot read your repository, so it cannot tell which files exist or which are already tracked. <a href="https://github.com/thiraphat-ps-dev/gitignore-checker">Source</a> · <a href="https://thiraphat-ps-dev.github.io/thira-tools/">Thira Tools</a></footer>
+</main>
+
+<script>
+/*core*/
+const GI = (() => {
+  'use strict';
+
+  // ---------- bytes ----------
+  // Git compares bytes, so "?" is one byte and a range is a byte range. Patterns and paths are matched as UTF-8.
+  function utf8(s) {
+    const out = [];
+    for (let i = 0; i < s.length; i++) {
+      let c = s.charCodeAt(i);
+      if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+        const d = s.charCodeAt(i + 1);
+        if (d >= 0xdc00 && d <= 0xdfff) { c = 0x10000 + ((c - 0xd800) << 10) + (d - 0xdc00); i++; }
+      }
+      if (c < 0x80) out.push(c);
+      else if (c < 0x800) out.push(0xc0 | c >> 6, 0x80 | c & 63);
+      else if (c < 0x10000) out.push(0xe0 | c >> 12, 0x80 | c >> 6 & 63, 0x80 | c & 63);
+      else out.push(0xf0 | c >> 18, 0x80 | c >> 12 & 63, 0x80 | c >> 6 & 63, 0x80 | c & 63);
+    }
+    return out;
+  }
+  const BANG = 33, STAR = 42, DASH = 45, SLASH = 47, COLON = 58, QM = 63, LBR = 91, BSL = 92, RBR = 93, CARET = 94;
+  const isSpecial = c => c === STAR || c === QM || c === LBR || c === BSL;
+  const isUpper = c => c >= 65 && c <= 90;
+  const isLower = c => c >= 97 && c <= 122;
+  const isDigit = c => c >= 48 && c <= 57;
+  const isAlnum = c => isUpper(c) || isLower(c) || isDigit(c);
+  const lower = c => (isUpper(c) ? c + 32 : c);
+
+  function posixClass(name, c, fold) {
+    switch (name) {
+      case 'alnum': return isAlnum(c);
+      case 'alpha': return isUpper(c) || isLower(c);
+      case 'blank': return c === 32 || c === 9;
+      case 'cntrl': return c < 32 || c === 127;
+      case 'digit': return isDigit(c);
+      case 'graph': return c > 32 && c < 127;
+      case 'lower': return isLower(c);
+      case 'print': return c >= 32 && c < 127;
+      case 'punct': return c > 32 && c < 127 && !isAlnum(c);
+      case 'space': return c === 32 || c === 9 || c === 10 || c === 13;
+      case 'upper': return isUpper(c) || (fold && isLower(c));
+      case 'xdigit': return isDigit(c) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+      default: return null;
+    }
+  }
+
+  // ---------- wildmatch ----------
+  // A line-by-line port of dowild() in git's wildmatch.c, so that odd patterns get git's answer, not a tidier one.
+  const WM_MATCH = 0, WM_NOMATCH = 1, WM_ABORT_ALL = -1, WM_ABORT_TO_STARSTAR = -2;
+  const WM_CASEFOLD = 1, WM_PATHNAME = 2;
+
+  function dowild(p, pi, t, ti, flags) {
+    const start = pi, fold = !!(flags & WM_CASEFOLD), pathname = !!(flags & WM_PATHNAME);
+    const P = i => (i < p.length ? p[i] : 0);
+    const T = i => (i < t.length ? t[i] : 0);
+    let pch;
+    for (; (pch = P(pi)) !== 0; ti++, pi++) {
+      let tch = T(ti);
+      if (tch === 0 && pch !== STAR) return WM_ABORT_ALL;
+      if (fold) { tch = lower(tch); pch = lower(pch); }
+      if (pch === QM) {
+        if (pathname && tch === SLASH) return WM_NOMATCH;
+      } else if (pch === STAR) {
+        let matchSlash;
+        if (P(++pi) === STAR) {
+          const prev = pi;
+          while (P(++pi) === STAR) { /* skip */ }
+          if (!pathname) matchSlash = true;
+          else if ((prev - start < 2 || P(prev - 2) === SLASH) &&
+                   (P(pi) === 0 || P(pi) === SLASH || (P(pi) === BSL && P(pi + 1) === SLASH))) {
+            // "**/" may stand for no directory at all
+            if (P(pi) === SLASH && dowild(p, pi + 1, t, ti, flags) === WM_MATCH) return WM_MATCH;
+            matchSlash = true;
+          } else matchSlash = false;
+        } else matchSlash = !pathname;
+        if (P(pi) === 0) {
+          if (!matchSlash && t.indexOf(SLASH, ti) !== -1) return WM_ABORT_TO_STARSTAR;
+          return WM_MATCH;
+        } else if (!matchSlash && P(pi) === SLASH) {
+          const slash = t.indexOf(SLASH, ti);
+          if (slash === -1) return WM_ABORT_ALL;
+          ti = slash;
+          continue;
+        }
+        for (;;) {
+          if (tch === 0) break;
+          if (!isSpecial(P(pi))) {
+            pch = P(pi);
+            if (fold) pch = lower(pch);
+            while ((tch = T(ti)) !== 0 && (matchSlash || tch !== SLASH)) {
+              if (fold) tch = lower(tch);
+              if (tch === pch) break;
+              ti++;
+            }
+            if (tch !== pch) return matchSlash ? WM_ABORT_ALL : WM_ABORT_TO_STARSTAR;
+          }
+          const m = dowild(p, pi, t, ti, flags);
+          if (m !== WM_NOMATCH) {
+            if (!matchSlash || m !== WM_ABORT_TO_STARSTAR) return m;
+          } else if (!matchSlash && tch === SLASH) return WM_ABORT_TO_STARSTAR;
+          tch = T(++ti);
+        }
+        return WM_ABORT_ALL;
+      } else if (pch === LBR) {
+        pch = P(++pi);
+        if (pch === CARET) pch = BANG;
+        const negated = pch === BANG;
+        if (negated) pch = P(++pi);
+        let prev = 0, matched = false;
+        do {
+          if (!pch) return WM_ABORT_ALL;
+          if (pch === BSL) {
+            pch = P(++pi);
+            if (!pch) return WM_ABORT_ALL;
+            if (tch === pch) matched = true;
+          } else if (pch === DASH && prev && P(pi + 1) && P(pi + 1) !== RBR) {
+            pch = P(++pi);
+            if (pch === BSL) {
+              pch = P(++pi);
+              if (!pch) return WM_ABORT_ALL;
+            }
+            if (tch <= pch && tch >= prev) matched = true;
+            if (fold && isLower(tch)) {
+              const up = tch - 32;
+              if (up <= pch && up >= prev) matched = true;
+            }
+            pch = 0;
+          } else if (pch === LBR && P(pi + 1) === COLON) {
+            const s = pi + 2;
+            pi = s;
+            for (; (pch = P(pi)) && pch !== RBR; pi++) { /* find the end */ }
+            if (!pch) return WM_ABORT_ALL;
+            const n = pi - s - 1;
+            if (n < 0 || P(pi - 1) !== COLON) {
+              // no ":]", so "[" is an ordinary member of the set
+              pi = s - 2;
+              pch = LBR;
+              if (tch === pch) matched = true;
+            } else {
+              const hit = posixClass(String.fromCharCode.apply(null, p.slice(s, s + n)), tch, fold);
+              if (hit === null) return WM_ABORT_ALL;
+              if (hit) matched = true;
+              pch = 0;
+            }
+          } else if (tch === pch) matched = true;
+          prev = pch;
+          pch = P(++pi);
+        } while (pch !== RBR);
+        if (matched === negated || (pathname && tch === SLASH)) return WM_NOMATCH;
+      } else {
+        if (pch === BSL) pch = P(++pi);
+        if (tch !== pch) return WM_NOMATCH;
+      }
+    }
+    return T(ti) ? WM_NOMATCH : WM_MATCH;
+  }
+  const wildmatch = (pat, text, flags) => dowild(pat, 0, text, 0, flags) === WM_MATCH;
+
+  // ---------- one line of the file -> one rule ----------
+  function simpleLength(b) {
+    let i = 0;
+    while (i < b.length && !isSpecial(b[i])) i++;
+    return i;
+  }
+  // The pattern with trailing spaces removed the way git does it: a space after a backslash stays.
+  function trimTrailingSpaces(s) {
+    let last = -1;
+    for (let i = 0; i < s.length; i++) {
+      if (s[i] === ' ') { if (last < 0) last = i; }
+      else {
+        if (s[i] === '\\') { i++; if (i >= s.length) return s; }
+        last = -1;
+      }
+    }
+    return last < 0 ? s : s.slice(0, last);
+  }
+  // True when a "[" in the pattern has no closing "]" where git looks for one.
+  function hasOpenBracket(body) {
+    for (let i = 0; i < body.length; i++) {
+      if (body[i] === '\\') { i++; continue; }
+      if (body[i] !== '[') continue;
+      i++;
+      if (body[i] === '!' || body[i] === '^') i++;
+      for (let first = true; ; first = false, i++) {
+        if (i >= body.length) return true;
+        if (body[i] === ']' && !first) break;
+        if (body[i] === '\\') { i++; if (i >= body.length) return true; }
+      }
+    }
+    return false;
+  }
+  function neverMatches(body, noDir) {
+    if (!body) return 'nothing is left of the pattern.';
+    if (!noDir && body.replace(/^\//, '').split('/').some(x => x === '')) return 'it has an empty part between two slashes.';
+    if (hasOpenBracket(body)) return 'it has a [ with no closing ]. To match a real [, write \\[.';
+    if (/(?:^|[^\\])(?:\\\\)*\\$/.test(body)) return 'it ends with a single backslash, which has nothing to escape.';
+    return null;
+  }
+
+  function makeRule(text, line, raw) {
+    let s = text;
+    const negative = s[0] === '!';
+    if (negative) s = s.slice(1);
+    const full = utf8(s);
+    let len = full.length;
+    const dirOnly = len > 0 && full[len - 1] === SLASH;
+    if (dirOnly) len--;
+    const noDir = full.indexOf(SLASH) === -1 || full.indexOf(SLASH) >= len;
+    const body = dirOnly ? s.slice(0, -1) : s;
+    return {
+      line, raw, text, negative, dirOnly, noDir, body,
+      pat: full.slice(0, len),
+      prefix: Math.min(simpleLength(full), len),
+      endsWith: full[0] === STAR && simpleLength(full.slice(1)) === full.length - 1,
+      never: neverMatches(body, noDir)
+    };
+  }
+
+  function parseIgnore(text) {
+    const rules = [], problems = [];
+    const add = (line, level, code, message, extra) => problems.push(Object.assign({ line, level, code, message }, extra || {}));
+    let src = String(text == null ? '' : text);
+    if (src.charCodeAt(0) === 0xfeff) src = src.slice(1);
+    const lines = src.split('\n').map(l => (l.endsWith('\r') ? l.slice(0, -1) : l));
+    lines.forEach((raw, idx) => {
+      if (!raw || raw[0] === '#') return;
+      const line = idx + 1, trimmed = trimTrailingSpaces(raw);
+      if (!trimmed) return;
+      const rule = makeRule(trimmed, line, raw);
+      rules.push(rule);
+      if (/^[ \t]/.test(raw)) {
+        add(line, 'warning', 'leading-space', /^[ \t]+#/.test(raw)
+          ? 'This is not a comment. A comment needs # as the very first character; with spaces in front, git reads the whole line, spaces included, as a pattern.'
+          : 'This line starts with a space or tab. Git keeps it as part of the pattern, so the pattern only matches a name that starts with that space.');
+      }
+      if (trimmed.length < raw.length) {
+        add(line, 'note', 'trailing-space', 'This line ends with ' + plural(raw.length - trimmed.length, 'space') + '. Git drops trailing spaces, so the pattern still works. If the name really ends in a space, write a backslash before the space.');
+      } else if (/\t$/.test(trimmed)) {
+        add(line, 'warning', 'trailing-tab', 'This line ends with a tab. Git drops trailing spaces but keeps a tab as part of the pattern, so the pattern only matches a name that ends in a tab. Delete the tab.');
+      } else if (/\\ $/.test(trimmed)) {
+        add(line, 'warning', 'trailing-space-kept', 'This pattern ends with a backslash and a space, so the space is part of it and it only matches a name that ends in a space. Remove both if that is not what you want.');
+      }
+      if (/[^\\\s]\s+#/.test(trimmed) && !rule.never) {
+        add(line, 'warning', 'inline-comment', 'If the # part is meant as a comment, it does not work: a comment must be a line of its own. Git reads the whole line, including the # part, as one pattern.');
+      }
+      if (/\\[A-Za-z0-9]/.test(rule.body)) {
+        add(line, 'warning', 'backslash', 'A backslash is not a path separator in .gitignore, on Windows either. It makes the next character literal, so this pattern is read as ' + JSON.stringify(rule.body.replace(/\\(.)/g, '$1')) + '. Use / between directories.');
+      }
+      if (rule.never) add(line, 'warning', 'never-matches', 'This pattern cannot match any path: ' + rule.never);
+    });
+    // The same line twice.
+    const first = new Map();
+    for (const r of rules) {
+      if (!first.has(r.text)) { first.set(r.text, r); continue; }
+      const f = first.get(r.text);
+      const between = rules.filter(x => x.line > f.line && x.line < r.line && x.negative !== r.negative).map(x => x.line);
+      r.repeats = f.line;
+      add(r.line, 'note', 'duplicate', between.length
+        ? 'The same pattern is on line ' + f.line + '. This copy is not redundant: ' + (between.length === 1 ? 'line ' + between[0] + ' between them ' + (r.negative ? 'ignores' : 'starts with !') : 'lines ' + between.join(', ') + ' between them ' + (r.negative ? 'ignore' : 'start with !')) + ', and this copy overrides ' + (between.length === 1 ? 'it' : 'any of them') + ' for a path that both match. Check that this is intended.'
+        : 'The same pattern is on line ' + f.line + ', and no line between the two changes the result. One of them can be removed.', { first: f.line, between });
+    }
+    problems.sort((a, b) => a.line - b.line);
+    return { rules, problems, lines };
+  }
+
+  // ---------- matching one rule against one path ----------
+  function sameBytes(a, ai, b, bi, n, icase) {
+    for (let i = 0; i < n; i++) {
+      const x = a[ai + i], y = b[bi + i];
+      if (x !== y && !(icase && lower(x) === lower(y))) return false;
+    }
+    return true;
+  }
+  // match_basename() and match_pathname() in git's dir.c. "name" is relative to the directory of the .gitignore.
+  function matchRule(rule, name, baseAt, isDir, icase) {
+    if (rule.dirOnly && !isDir) return false;
+    const pat = rule.pat, fold = icase ? WM_CASEFOLD : 0;
+    if (rule.noDir) {
+      const n = name.length - baseAt;
+      if (rule.prefix === pat.length) return n === pat.length && sameBytes(pat, 0, name, baseAt, n, icase);
+      if (rule.endsWith) return pat.length - 1 <= n && sameBytes(pat, 1, name, name.length - (pat.length - 1), pat.length - 1, icase);
+      return wildmatch(pat, name.slice(baseAt), fold);
+    }
+    let off = 0, prefix = rule.prefix;
+    if (pat[0] === SLASH) { off = 1; prefix--; }
+    if (prefix > 0) {
+      if (prefix > name.length) return false;
+      if (!sameBytes(pat, off, name, 0, prefix, icase)) return false;
+      if (off + prefix === pat.length && prefix === name.length) return true;
+    } else prefix = 0;
+    return wildmatch(pat.slice(off + prefix), name.slice(prefix), fold | WM_PATHNAME);
+  }
+  function matches(pattern, path, opts) {
+    const rule = makeRule(trimTrailingSpaces(pattern), 0, pattern);
+    const isDir = /\/$/.test(path), name = utf8(path.replace(/\/+$/, ''));
+    return matchRule(rule, name, name.lastIndexOf(SLASH) + 1, isDir, !!(opts && opts.ignoreCase));
+  }
+
+  // Git walks down from the top: the first parent directory that is ignored decides, and nothing below it is read.
+  function evaluate(rules, rel, isDir, icase) {
+    const comps = rel.split('/'), levels = [];
+    let stop = -1;
+    for (let k = 1; k <= comps.length; k++) {
+      const sub = comps.slice(0, k).join('/'), self = k === comps.length;
+      const name = utf8(sub), baseAt = name.lastIndexOf(SLASH) + 1, dir = self ? isDir : true;
+      const hits = rules.filter(r => matchRule(r, name, baseAt, dir, icase));
+      const last = hits.length ? hits[hits.length - 1] : null;
+      levels.push({ path: sub, self, dir, hits, last });
+      if (stop < 0 && !self && last && !last.negative) stop = k - 1;
+    }
+    const end = levels[stop >= 0 ? stop : levels.length - 1];
+    return { levels, stop, rule: end.last, ignored: stop >= 0 ? true : !!(end.last && !end.last.negative), via: stop >= 0 ? end.path : null };
+  }
+
+  // ---------- plain-English reasons ----------
+  const plural = (n, one, many) => n + ' ' + (n === 1 ? one : (many || one + 's'));
+
+  // What the shape of a pattern means. The first sentence is always about where it is anchored.
+  function explain(rule, where) {
+    const b = rule.body, home = where || 'the repository root', out = [];
+    if (rule.never) return ['The pattern cannot match any path: ' + rule.never];
+    if (rule.noDir && /^\*+$/.test(b)) out.push('The pattern matches every name at any depth.');
+    else if (rule.noDir) out.push('The pattern has no / ' + (rule.dirOnly ? 'before the end' : 'in it') + ', so it matches that name at any depth.');
+    else if (/^\/?\*\*\//.test(b)) out.push('The pattern starts with **/, which stands for any number of directories, so it matches at any depth.');
+    else if (b[0] === '/') out.push('The pattern starts with /, so it is anchored to ' + home + ' and does not match deeper down.');
+    else out.push('The pattern has a / in the middle, so it is anchored to ' + home + ' and does not match deeper down.');
+    if (rule.dirOnly) out.push('It ends with /, so it matches directories only, never a file with that name.');
+
+    const segs = b.replace(/^\//, '').split('/');
+    const isStars = s => /^\*{2,}$/.test(s);
+    if (!rule.noDir) {
+      if (segs.length > 1 && isStars(segs[segs.length - 1])) out.push('The /** at the end matches everything inside, at any depth, and not the directory itself.');
+      if (segs.slice(1, -1).some(isStars)) out.push('A /**/ in the middle stands for any number of directories, including none.');
+    }
+    let star = false, glued = false, q = false, set = false, notSet = false, escHash = false, escBang = false, escSpace = false, esc = false;
+    for (const seg of rule.noDir ? [b] : segs) {
+      if (!rule.noDir && isStars(seg)) continue;
+      for (let i = 0; i < seg.length; i++) {
+        const ch = seg[i];
+        if (ch === '\\') {
+          const nx = seg[++i];
+          if (nx === '#' && i === 1 && seg === segs[0] && b[0] !== '/') escHash = true;
+          else if (nx === '!' && i === 1 && seg === segs[0] && b[0] !== '/' && !rule.negative) escBang = true;
+          else if (nx === ' ') escSpace = true;
+          else esc = true;
+        } else if (ch === '*') {
+          if (seg[i + 1] === '*') { glued = true; while (seg[i + 1] === '*') i++; } else star = true;
+        } else if (ch === '?') q = true;
+        else if (ch === '[') {
+          if (seg[i + 1] === '!' || seg[i + 1] === '^') notSet = true; else set = true;
+          let j = i + 1;
+          if (seg[j] === '!' || seg[j] === '^') j++;
+          j++;
+          while (j < seg.length && seg[j] !== ']') { if (seg[j] === '\\') j++; j++; }
+          i = j;
+        }
+      }
+    }
+    if (star) out.push('A * matches any run of characters inside one name and never crosses a /.');
+    if (glued) out.push('A ** written next to other characters works like a single *.');
+    if (q) out.push('A ? matches exactly one character, and not a /.');
+    if (set) out.push('The [ ] part matches one character from the set or range inside it.');
+    if (notSet) out.push('The [! ] part matches one character that is not in the set.');
+    if (escHash) out.push('The \\# at the start is a literal #. Without the backslash the line would be a comment.');
+    if (escBang) out.push('The \\! at the start is a literal !. Without the backslash the line would be a negation.');
+    if (escSpace) out.push('The backslash before a space keeps the space as part of the name.');
+    if (esc) out.push('A backslash makes the next character literal.');
+    return out;
+  }
+
+  // ---------- "this would work" for a negation under an ignored directory ----------
+  const escLiteral = s => s.replace(/[\\*?[]/g, '\\$&');
+  function endSafe(line) {
+    const m = / +$/.exec(line);
+    return m ? line.slice(0, m.index) + '\\ '.repeat(m[0].length) : line;
+  }
+  function startSafe(line) { return /^[#!]/.test(line) ? '\\' + line : line; }
+  function suggestFix(lines, ev, rel, isDir, icase) {
+    const stopLevel = ev.levels[ev.stop], parent = escLiteral(stopLevel.path), target = escLiteral(rel) + (isDir ? '/' : '');
+    const works = text => !evaluate(parseIgnore(text).rules, rel, isDir, icase).ignored;
+    // 1. Ignore the directory's contents in place of the directory, on the same line.
+    const inPlace = startSafe(parent + '/*');
+    const copy = lines.slice();
+    copy[ev.rule.line - 1] = inPlace;
+    if (works(copy.join('\n'))) return { kind: 'replace', line: ev.rule.line, lines: [inPlace] };
+    // 2. Lines to add at the end: re-include each directory on the way down, ignore the rest of it, re-include the path.
+    const chain = [];
+    for (let k = ev.stop; k < ev.levels.length - 1; k++) {
+      const d = escLiteral(ev.levels[k].path);
+      chain.push('!/' + d + '/', '/' + d + '/*');
+    }
+    chain.push(endSafe('!/' + target));
+    if (works(lines.concat(chain).join('\n'))) return { kind: 'append', line: 0, lines: chain };
+    return null;
+  }
+
+  // ---------- reading the path list ----------
+  function unquote(s) {
+    if (!/^".*"$/.test(s)) return s;
+    const body = s.slice(1, -1);
+    const simple = { n: '\n', t: '\t', '"': '"', '\\': '\\' };
+    let enc = '';
+    for (let i = 0; i < body.length; i++) {
+      if (body[i] === '\\' && /^[0-3][0-7]{2}/.test(body.slice(i + 1, i + 4))) {
+        enc += '%' + parseInt(body.slice(i + 1, i + 4), 8).toString(16).padStart(2, '0');
+        i += 3;
+      } else if (body[i] === '\\' && simple[body[i + 1]] !== undefined) enc += encodeURIComponent(simple[body[++i]]);
+      else enc += encodeURIComponent(body[i]);
+    }
+    try { return decodeURIComponent(enc); } catch (e) { return body; }
+  }
+  const NAME_STATUS = /^(?:[MADTUX]|[RC]\d*)\t(.+)$/;
+  const STATUS = /^([ MADRCUT?!]{2}) (\S.*)$/;
+  const STATUS_TRIMMED = /^([MADRCUT]) (\S.*)$/;
+  const FORMAT_NAME = { plain: 'plain paths', status: 'git status --short', 'name-status': 'git diff --name-status', find: 'find .' };
+  const cleanPath = p => p.replace(/^(?:\.\/+)+/, '').replace(/^\/+/, '').replace(/\/+$/, '');
+
+  function parsePaths(text) {
+    const lines = String(text == null ? '' : text).split(/\r\n|\n|\r/);
+    const paths = [], skipped = [], seen = new Map(), formats = [];
+    const isStatus = l => { const m = STATUS.exec(l); return !!m && m[1] !== '  '; };
+    const anyStatus = lines.some(isStatus);
+    lines.forEach((raw, idx) => {
+      const s = raw.replace(/\s+$/, '');
+      if (!s.trim()) return;
+      let from = 'plain', p = s.trim(), m;
+      if ((m = NAME_STATUS.exec(s))) { from = 'name-status'; p = unquote(m[1].split('\t').pop()); }
+      else if (isStatus(s) || (anyStatus && STATUS_TRIMMED.test(s))) {
+        m = isStatus(s) ? STATUS.exec(s) : STATUS_TRIMMED.exec(s);
+        from = 'status';
+        p = m[2];
+        if (/[RC]/.test(m[1]) && p.includes(' -> ')) p = p.split(' -> ').pop();
+        p = unquote(p);
+      } else {
+        p = unquote(p);
+        if (p === '.' || /^\.\//.test(p)) from = 'find';
+      }
+      if (p === '.' || p === './') { if (!formats.includes(from)) formats.push(from); return; }
+      const dir = /\/$/.test(p);
+      p = cleanPath(p);
+      if (!p) return;
+      if (!formats.includes(from)) formats.push(from);
+      if (p === '.git' || p.startsWith('.git/')) {
+        skipped.push({ line: idx + 1, text: s.trim(), reason: 'This is inside .git, which git never adds or ignores through .gitignore.' });
+        return;
+      }
+      if (seen.has(p)) { if (dir && !seen.get(p).dir) { seen.get(p).dir = true; seen.get(p).dirFrom = 'slash'; } return; }
+      const entry = { path: p, line: idx + 1, from, dir, dirFrom: dir ? 'slash' : null };
+      seen.set(p, entry);
+      paths.push(entry);
+    });
+    // A path that has other pasted paths inside it is a directory, even without a trailing slash (find prints them so).
+    const parents = new Set();
+    for (const f of paths) {
+      let at = f.path.indexOf('/');
+      while (at !== -1) { parents.add(f.path.slice(0, at)); at = f.path.indexOf('/', at + 1); }
+    }
+    for (const f of paths) if (!f.dir && parents.has(f.path)) { f.dir = true; f.dirFrom = 'inferred'; }
+    return { paths, skipped, formats, formatNames: formats.map(f => FORMAT_NAME[f]) };
+  }
+
+  // ---------- the check ----------
+  const cleanBase = d => {
+    const s = String(d == null ? '' : d).trim().replace(/\\/g, '/').replace(/^(?:\.\/+)+/, '').replace(/^\/+/, '').replace(/\/+$/, '');
+    return s === '.' ? '' : s;
+  };
+
+  function check(ignoreText, pathsText, opts) {
+    const base = cleanBase(opts && opts.dir), icase = !!(opts && opts.ignoreCase);
+    const parsed = parseIgnore(ignoreText), rules = parsed.rules, problems = parsed.problems;
+    const list = parsePaths(pathsText);
+    const where = base ? base + '/' : 'the repository root';
+    const stats = new Map(rules.map(r => [r, { any: 0, seen: 0, used: 0, by: new Set(), blocked: [] }]));
+    const under = p => !base || (p.length > base.length + 1 && p[base.length] === '/' &&
+      (icase ? p.slice(0, base.length).toLowerCase() === base.toLowerCase() : p.startsWith(base)));
+
+    const files = list.paths.map(f => {
+      const out = { path: f.path, line: f.line, from: f.from, dir: f.dir, dirFrom: f.dirFrom, applies: true, ignored: false,
+        rule: null, ruleLine: null, via: null, why: [], notes: [], blocked: null, asDir: null, others: [] };
+      if (!under(f.path)) {
+        out.applies = false;
+        out.why.push(f.path === base
+          ? 'This is the directory that holds the .gitignore. A .gitignore has no say over its own directory, only over what is inside it.'
+          : 'This path is outside ' + where + ' A .gitignore only has a say over paths inside its own directory.');
+        return out;
+      }
+      const rel = base ? f.path.slice(base.length + 1) : f.path;
+      const ev = evaluate(rules, rel, f.dir, icase);
+      const full = p => (base ? base + '/' + p : p);
+      const rule = ev.rule;
+      out.ignored = ev.ignored; out.rule = rule; out.ruleLine = rule ? rule.line : null;
+      out.via = ev.via === null ? null : full(ev.via);
+
+      // which lines matched where, for the lists and for the notes on the file
+      ev.levels.forEach((lv, i) => {
+        const reached = ev.stop < 0 || i <= ev.stop;
+        for (const r of lv.hits) {
+          const st = stats.get(r);
+          st.any++;
+          if (!reached) { if (r.negative) st.blocked.push({ by: rule.line, parent: full(ev.levels[ev.stop].path) }); continue; }
+          st.seen++;
+          if (r === lv.last && (r === rule && (lv.self || i === ev.stop) || (!lv.self && r.negative))) st.used++;
+          else if (r !== lv.last) st.by.add(lv.last.line);
+        }
+      });
+
+      const selfLevel = ev.levels[ev.levels.length - 1];
+      if (ev.stop >= 0) {
+        const lv = ev.levels[ev.stop], k = lv.hits.length;
+        out.why.push('The directory ' + full(lv.path) + '/ is ignored by line ' + rule.line + (k > 1 ? ', the last of ' + k + ' lines that match it' : '') +
+          '. Git does not look inside an ignored directory, so everything in it is ignored.');
+        // a negation further down that git never reads
+        for (let i = ev.levels.length - 1; i > ev.stop && !out.blocked; i--) {
+          const neg = ev.levels[i].last;
+          if (!neg || !neg.negative) continue;
+          const fix = suggestFix(parsed.lines, ev, rel, f.dir, icase);
+          out.blocked = {
+            line: neg.line, rule: neg, by: rule.line, parent: full(lv.path), fix,
+            message: 'Line ' + neg.line + ' matches ' + (ev.levels[i].self ? 'this path' : 'the directory ' + full(ev.levels[i].path) + '/') +
+              ' and starts with !, but it cannot re-include it: the parent directory ' + full(lv.path) + '/ is excluded by line ' + rule.line +
+              ', and git never reads the lines for anything inside an excluded directory.',
+            fixMessage: !fix ? null : fix.kind === 'replace'
+              ? 'This would work: change line ' + rule.line + ' to the first line below. It ignores what is inside the directory instead of the directory itself, so line ' + neg.line + ' can take effect.' +
+                (rule.noDir || /[*?[]/.test(rule.body) ? ' The new line covers only ' + full(lv.path) + '/, while line ' + rule.line + ' as written can also match other directories.' : '')
+              : 'This would work: add these lines at the end of the file. They re-include each directory on the way down, ignore the rest of its contents, then re-include this path.',
+            fixLines: !fix ? [] : fix.kind === 'replace' ? fix.lines.concat(neg.text) : fix.lines
+          };
+        }
+      } else if (!rule) {
+        out.why.push('No line matches this path' + (ev.levels.length > 1 ? ' or any of its parent directories' : '') + ', so it is not ignored.');
+      } else {
+        const k = selfLevel.hits.length;
+        if (!rule.negative) out.why.push(k === 1 ? 'Line ' + rule.line + ' is the only line that matches this path.' : 'Line ' + rule.line + ' is the last of ' + k + ' lines that match this path, and the last match wins.');
+        else if (k === 1) out.why.push('Line ' + rule.line + ' starts with ! and is the only line that matches this path. No other line ignores it, so there was nothing to re-include.');
+        else out.why.push('Line ' + rule.line + ' starts with !, so it re-includes this path. It is the last of ' + k + ' lines that match, and the last match wins.');
+      }
+      if (rule) {
+        const shape = explain(rule, where);
+        out.why.push(shape[0]);
+        out.notes.push(...shape.slice(1));
+      }
+      // parent directories that a negation brought back
+      ev.levels.forEach((lv, i) => {
+        if (lv.self || (ev.stop >= 0 && i >= ev.stop) || !lv.last || !lv.last.negative) return;
+        const earlier = lv.hits.filter(r => !r.negative).pop();
+        out.notes.push('The parent directory ' + full(lv.path) + '/ is ' + (earlier ? 'ignored by line ' + earlier.line + ' and re-included by line ' + lv.last.line : 're-included by line ' + lv.last.line) + ', so git looks inside it.');
+      });
+      // a pattern that needs a directory, on a path pasted as a file
+      if (!f.dir && ev.stop < 0) {
+        const name = utf8(rel), baseAt = name.lastIndexOf(SLASH) + 1;
+        const need = rules.filter(r => r.dirOnly && matchRule(r, name, baseAt, true, icase));
+        if (need.length) {
+          const alt = evaluate(rules, rel, true, icase);
+          const differs = alt.ignored !== ev.ignored || (alt.rule ? alt.rule.line : null) !== out.ruleLine;
+          out.asDir = { lines: need.map(r => r.line), ignored: alt.ignored, ruleLine: alt.rule ? alt.rule.line : null, differs };
+          out.notes.push((need.length === 1 ? 'Line ' + need[0].line + ' ends with / and matches' : 'Lines ' + need.map(r => r.line).join(', ') + ' end with / and match') +
+            ' only if this path is a directory. It was pasted without a / at the end, so it is read as a file.' +
+            (differs ? ' As a directory it would be ' + (alt.ignored ? 'ignored' : 'not ignored') + (alt.rule ? ' by line ' + alt.rule.line : '') + '; add a / at the end to check it that way.' : ' As a directory the result would be the same.'));
+        }
+      }
+      if (f.dir) {
+        if (f.dirFrom === 'inferred') out.notes.push('Read as a directory, because other pasted paths are inside it.');
+        if (ev.stop < 0) out.notes.push(out.ignored ? 'Everything inside this directory is ignored with it.' : 'This is about the directory itself. Paths inside it can still be ignored by other lines; paste them to check each one.');
+      }
+      // every other line that matched
+      const seenRule = new Set(rule ? [rule] : []);
+      for (let i = ev.levels.length - 1; i >= 0; i--) {
+        const lv = ev.levels[i], reached = ev.stop < 0 || i <= ev.stop;
+        for (const r of lv.hits) {
+          if (seenRule.has(r)) continue;
+          seenRule.add(r);
+          let note;
+          const on = lv.self ? 'this path' : 'the directory ' + full(lv.path) + '/';
+          if (!reached) note = 'matches ' + on + ', but git never reads it: ' + full(ev.levels[ev.stop].path) + '/ is already ignored by line ' + rule.line + '.';
+          else if (r === lv.last) note = 're-includes ' + on + ', so git goes on to look inside it.';
+          else note = 'matches ' + on + ' and loses to line ' + lv.last.line + ', which comes later.';
+          out.others.push({ rule: r, line: r.line, at: full(lv.path), self: lv.self, reached, note });
+        }
+      }
+      out.others.sort((a, b) => b.line - a.line);
+      return out;
+    });
+
+    // ----- notes on the file that need the whole picture -----
+    const add = (line, level, code, message, extra) => problems.push(Object.assign({ line, level, code, message }, extra || {}));
+    for (const r of rules) {
+      if (!r.negative || r.never) continue;
+      // a negation whose own text names its parent directories
+      let found = null;
+      if (!r.noDir) {
+        const segs = r.body.replace(/^\//, '').split('/'), dirs = [];
+        for (const seg of segs.slice(0, -1)) {
+          if (/[*?[]/.test(seg)) break;
+          dirs.push(seg.replace(/\\(.)/g, '$1'));
+        }
+        if (dirs.length) {
+          const ev = evaluate(rules, dirs.join('/'), true, icase);
+          if (ev.ignored) found = { by: ev.rule.line, parent: (base ? base + '/' : '') + (ev.via === null ? dirs.join('/') : ev.via) };
+        }
+      }
+      const st = stats.get(r);
+      if (found) {
+        add(r.line, 'warning', 'negation-blocked', 'This negation can never take effect. The directory ' + found.parent + '/ is excluded by line ' + found.by +
+          ', and git does not look inside an excluded directory, so nothing in it can be re-included. Ignore the contents instead (for example ' + found.parent.slice(base ? base.length + 1 : 0) + '/*) and keep this line after it.', found);
+        r.blockedBy = found.by;
+      } else if (st.blocked.length && !st.used) {
+        const b = st.blocked[0];
+        add(r.line, 'warning', 'negation-blocked', 'This negation matches ' + plural(st.blocked.length, 'pasted path') + ' and takes effect for none of them: each is inside a directory that is already excluded (for example ' + b.parent + '/, by line ' + b.by +
+          '), and git does not look inside an excluded directory.', { by: b.by, parent: b.parent });
+        r.blockedBy = b.by;
+      }
+    }
+    const unused = [];
+    if (files.some(f => f.applies)) {
+      for (const r of rules) {
+        const st = stats.get(r);
+        if (r.never) continue;
+        if (!st.any) unused.push(r);
+        else if (st.seen && !st.used && !r.blockedBy) {
+          const by = [...st.by].sort((a, b) => a - b);
+          add(r.line, 'note', 'shadowed', 'Shadowed here: this line matches ' + plural(st.seen, 'pasted path') + ' and decides none, because ' +
+            (by.length === 1 ? 'line ' + by[0] + ' comes later and matches' : 'lines ' + by.join(', ') + ' come later and match') + ' the same ' + (st.seen === 1 ? 'path' : 'paths') + '. Other paths could still reach it.', { by, matched: st.seen });
+        }
+      }
+    }
+    problems.sort((a, b) => a.line - b.line);
+    const inScope = files.filter(f => f.applies);
+    return {
+      rules, problems, files, unused, base, ignoreCase: icase,
+      ignored: inScope.filter(f => f.ignored), kept: inScope.filter(f => !f.ignored), outside: files.filter(f => !f.applies),
+      skippedPaths: list.skipped, formats: list.formats, formatNames: list.formatNames
+    };
+  }
+
+  return { utf8, wildmatch, WM_CASEFOLD, WM_PATHNAME, trimTrailingSpaces, makeRule, parseIgnore, matches, evaluate, explain, parsePaths, check };
+})();
+if (typeof module !== 'undefined') module.exports = GI;
+
+/*ui*/
+if (typeof document !== 'undefined') (() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+
+  function h(tag, attrs, ...kids) {
+    const el = document.createElement(tag);
+    for (const k in (attrs || {})) {
+      if (k === 'class') el.className = attrs[k];
+      else el.setAttribute(k, attrs[k]);
+    }
+    for (const kid of kids.flat(Infinity)) if (kid !== null && kid !== undefined && kid !== false) el.append(kid);
+    return el;
+  }
+  const code = t => h('code', null, t);
+  const plural = (n, one, many) => n + ' ' + (n === 1 ? one : (many || one + 's'));
+
+  const LEVEL_WORD = { warning: 'CHECK', note: 'NOTE' };
+  const LEVEL_CLASS = { warning: 'b-check', note: 'b-info' };
+
+  function fileRow(f) {
+    const state = !f.applies ? 'outside' : f.ignored ? 'ignored' : 'kept';
+    const li = h('li', { class: 'file is-' + state });
+    li.append(h('div', { class: 'fhead' },
+      h('span', { class: 'path' }, f.path + (f.dir ? '/' : '')),
+      h('span', { class: 'badge ' + (state === 'ignored' ? 'b-ignored' : state === 'kept' ? 'b-kept' : 'b-info') },
+        state === 'ignored' ? 'IGNORED' : state === 'kept' ? 'NOT IGNORED' : 'NOT COVERED'),
+      f.rule ? h('span', { class: 'sub' }, h('b', null, 'Line ' + f.rule.line), ' ', code(f.rule.text)) : null));
+    li.append(h('p', { class: 'why' }, f.why.join(' ')));
+    if (f.blocked) {
+      li.append(h('div', { class: 'blocked' },
+        h('p', { class: 'sub' }, h('span', { class: 'badge b-check' }, 'NEGATION HAS NO EFFECT'), ' ', h('b', null, 'Line ' + f.blocked.line), ' ', code(f.blocked.rule.text)),
+        h('p', { class: 'sub' }, f.blocked.message),
+        f.blocked.fixMessage ? h('p', { class: 'sub' }, f.blocked.fixMessage) : null,
+        f.blocked.fixLines.length ? h('code', { class: 'src' }, f.blocked.fixLines.join('\n')) : null));
+    }
+    for (const n of f.notes) li.append(h('p', { class: 'sub' }, n));
+    if (f.others.length) {
+      li.append(h('details', null,
+        h('summary', null, plural(f.others.length, 'other line') + ' matched'),
+        h('ul', { class: 'lost' }, f.others.map(o => h('li', null, 'Line ' + o.line + ' ', code(o.rule.text), ' ' + o.note)))));
+    }
+    return li;
+  }
+
+  function summaryCard(res) {
+    const n = res.files.length, blocked = res.files.filter(f => f.blocked).length;
+    const card = h('article', { class: 'card' },
+      h('div', { class: 'head' }, h('h2', null, plural(n, 'path') + ': ' + res.ignored.length + ' ignored, ' + res.kept.length + ' not ignored' +
+        (res.outside.length ? ', ' + res.outside.length + ' not covered by this file' : ''))));
+    if (blocked) card.append(h('p', { class: 'sub' }, plural(blocked, 'path') + ' matched a negation that cannot take effect, because a parent directory is excluded. ' + (blocked === 1 ? 'It is' : 'They are') + ' marked below.'));
+    if (res.base) card.append(h('p', { class: 'sub' }, 'Patterns are applied relative to ', code(res.base + '/'), '.'));
+    if (res.ignoreCase) card.append(h('p', { class: 'sub' }, 'Upper and lower case are treated as the same.'));
+    if (res.skippedPaths.length) {
+      card.append(h('details', null, h('summary', null, plural(res.skippedPaths.length, 'line') + ' in the path list left out'),
+        h('ul', { class: 'lost' }, res.skippedPaths.map(s => h('li', null, 'Line ' + s.line + ' ', code(s.text), ' ', s.reason)))));
+    }
+    return card;
+  }
+
+  function problemsCard(res) {
+    if (!res.problems.length) return null;
+    const byLine = new Map(res.rules.map(r => [r.line, r]));
+    return h('article', { class: 'card' },
+      h('div', { class: 'head' }, h('h2', null, plural(res.problems.length, 'thing') + ' to look at in the .gitignore')),
+      h('ul', { class: 'list' }, res.problems.map(p => h('li', null,
+        h('div', { class: 'fhead' },
+          h('span', { class: 'badge ' + LEVEL_CLASS[p.level] }, LEVEL_WORD[p.level]),
+          h('b', null, 'Line ' + p.line)),
+        byLine.has(p.line) ? h('code', { class: 'src' }, byLine.get(p.line).raw) : null,
+        h('p', { class: 'sub' }, p.message)))));
+  }
+
+  function render() {
+    const ignoreText = $('ignore').value, pathsText = $('paths').value, out = $('out');
+    out.textContent = '';
+    if (!ignoreText.trim() && !pathsText.trim()) { $('status').textContent = ''; return; }
+    const res = GI.check(ignoreText, pathsText, { dir: $('base').value, ignoreCase: $('icase').checked });
+    const n = res.files.length;
+    const bits = [];
+    if (n) bits.push(plural(n, 'path') + ', ' + res.ignored.length + ' ignored');
+    if (res.problems.length) bits.push(plural(res.problems.length, 'note') + ' on the file');
+    if (res.formatNames.some(f => f !== 'plain paths')) bits.push('read as ' + res.formatNames.filter(f => f !== 'plain paths').join(' and '));
+    $('status').textContent = bits.join(' · ');
+
+    if (!ignoreText.trim()) out.append(h('p', { class: 'empty' }, 'Paste a .gitignore on the left. Without one, no path is ignored.'));
+    if (n) out.append(summaryCard(res));
+    const probs = problemsCard(res);
+    if (probs) out.append(probs);
+    if (!n) {
+      out.append(h('p', { class: 'empty' }, 'Add paths on the right to see which ones are ignored.'));
+      return;
+    }
+    out.append(h('article', { class: 'card' },
+      h('div', { class: 'head' }, h('h2', null, 'Each path')),
+      h('ul', { class: 'list' }, res.files.map(fileRow))));
+    if (res.unused.length) {
+      out.append(h('article', { class: 'card' },
+        h('div', { class: 'head' }, h('h2', null, plural(res.unused.length, 'line') + ' matched none of the pasted paths')),
+        h('p', { class: 'sub' }, 'This is information, not a problem: the lines may match other files in the repository.'),
+        h('details', null, h('summary', null, 'Show ' + (res.unused.length === 1 ? 'it' : 'them')),
+          h('ul', { class: 'lost' }, res.unused.map(r => h('li', null, 'Line ' + r.line + ' ', code(r.text)))))));
+    }
+  }
+
+  // An imaginary project, shop-web. The file has a few mistakes on purpose.
+  const SAMPLE_IGNORE = [
+    '# shop-web',
+    'node_modules/',
+    'dist/',
+    'build/',
+    '!build/keep.txt',
+    '',
+    '*.log',
+    '!important.log',
+    '/coverage',
+    '.env',
+    '.env.*',
+    '!.env.example',
+    '',
+    'apps/*/tmp/',
+    'docs/**/*.pdf',
+    '**/__snapshots__/',
+    '/logs/*',
+    '!/logs/.gitkeep',
+    '*.py[cod]',
+    '\\#scratch#',
+    'apps\\web\\cache',
+    '.DS_Store   ',
+    '*.log',
+    ''
+  ].join('\n');
+  const SAMPLE_PATHS = [
+    'node_modules/react/index.js',
+    'apps/web/node_modules/.bin/vite',
+    'dist/index.html',
+    'build/app.js',
+    'build/keep.txt',
+    'server.log',
+    'important.log',
+    'coverage/lcov.info',
+    'apps/web/coverage/lcov.info',
+    '.env',
+    '.env.local',
+    '.env.example',
+    'apps/web/tmp/cache.bin',
+    'apps/admin/tmp',
+    'docs/specs/2026/pricing.pdf',
+    'docs/readme.md',
+    'src/cart/__snapshots__/Cart.test.tsx.snap',
+    'logs/.gitkeep',
+    'logs/app/out.txt',
+    'tools/sync.pyc',
+    '#scratch#',
+    'apps/web/cache/a.bin',
+    'src/cart/Cart.tsx',
+    ''
+  ].join('\n');
+
+  let timer;
+  const later = () => { clearTimeout(timer); timer = setTimeout(render, 120); };
+  $('ignore').addEventListener('input', later);
+  $('paths').addEventListener('input', later);
+  $('base').addEventListener('input', later);
+  $('icase').addEventListener('change', render);
+  $('sample').addEventListener('click', () => { $('ignore').value = SAMPLE_IGNORE; $('paths').value = SAMPLE_PATHS; $('base').value = ''; $('icase').checked = false; render(); });
+  $('clear').addEventListener('click', () => { $('ignore').value = ''; $('paths').value = ''; $('base').value = ''; $('icase').checked = false; render(); $('ignore').focus(); });
+})();
+</script>
+</body>
+</html>
