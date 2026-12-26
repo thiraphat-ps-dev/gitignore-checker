@@ -51,7 +51,7 @@ Two options:
 
 The matcher is a port of `wildmatch.c` and of the pattern handling in `dir.c` from git, working on UTF-8 bytes as git does, so it also reproduces git's less obvious behaviour: `?` matches one byte, so `?.md` does not match `ü.md`; `foo**/bar` is read as `foo` followed by `**/bar`; with case ignored, `[A]` does not match `A`.
 
-It was compared with `git check-ignore -v --no-index` (git 2.50.0, macOS) in scratch repositories with real files and directories on disk: 175,536 generated (`.gitignore`, path) pairs from 5,706 generated files (three runs: the default, `400 7` and `400 99`), at the repository root and in a nested directory, with and without `core.ignorecase`. The verdict, the deciding line number and the pattern text were the same for every pair. 3,727 suggested fixes were written to disk and git agreed that each one re-includes the path. `node crosscheck.js` repeats this.
+It was compared with `git check-ignore -v --no-index` (git 2.50.0, macOS) in scratch repositories with real files and directories on disk: 175,536 generated (`.gitignore`, path) pairs from 5,706 generated files (three runs: the default, `400 7` and `400 99`), at the repository root and in a nested directory, with and without `core.ignorecase`. The verdict, the deciding line number and the pattern text were the same for every pair. 3,727 suggested fixes were written to disk and git agreed that each one re-includes the path.
 
 ## Limits
 
@@ -78,16 +78,6 @@ Open `index.html` in a browser, or serve the folder:
 ```bash
 python3 -m http.server 4184
 ```
-
-Checks, with Node and git installed:
-
-```bash
-node test.js             # each rule and its explanation, each problem type, each input format, the nested directory, CRLF, empty input
-node crosscheck.js       # the matcher against git check-ignore in scratch repositories (28,326 pairs with the default seed)
-node crosscheck.js 400 7 # more trees, another seed
-```
-
-`crosscheck.js` creates its scratch repositories in the system temp folder, or under `GI_SCRATCH` when that is set.
 
 ## License
 
